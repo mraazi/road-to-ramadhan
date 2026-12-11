@@ -13,7 +13,8 @@ const localDay = () => { const t = location.hostname === 'localhost' && new URLS
 
 /* ---------- saved state ---------- */
 let S, storing = true, saved = '', stored = '';      // saved: what S was at the last save; stored: the text on the phone
-const ui = { tab: 'today', ob: 0, sheet: null, tmp: 0, pick: 0, ask: null, join: '', bad: '', glow: null, step: null, cname: '', busy: false };
+const ui = { tab: 'today', ob: 0, sheet: null, tmp: 0, pick: 0, ask: null, join: '', bad: '', glow: null, step: null, cname: '', busy: false, ptext: '', toPosts: false };
+const HEART = '<svg class="hrt" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.3S3.8 15.4 3.8 9.4A4.4 4.4 0 0 1 12 7.2a4.4 4.4 0 0 1 8.2 2.2c0 6-8.2 10.9-8.2 10.9z"/></svg>';
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 /* Anything read from storage or a link is rebuilt field by field, so a damaged copy can't break the app. */
 function clean(x) {
@@ -73,7 +74,13 @@ function skyHead() {
 }
 function Today() {
   const c = Net.circle(S), tell = `<button class="btn" data-a="open" data-v="share">${WA}${inCircle() ? 'Tell the circle' : 'Share on WhatsApp'}</button>`;
-  return `<div class="scr">${skyHead()}<div class="in">${C.waiting() ? Waiting() : C.pos() >= PAGES ? Finished(c, tell) : S.off[S.day] && !C.today() ? DayOff() : comingBack() ? WelcomeBack() : Reading(c, tell)}</div></div>`;
+  const reading = !C.waiting() && C.pos() < PAGES && !(S.off[S.day] && !C.today()) && !comingBack();
+  return `<div class="scr">${skyHead()}<div class="in">${C.waiting() ? Waiting() : C.pos() >= PAGES ? Finished(c, tell) : S.off[S.day] && !C.today() ? DayOff() : comingBack() ? WelcomeBack() : Reading(c, tell)}${reading ? '' : card()}</div></div>`;
+}
+/* The newest message from a friend, so it is seen without visiting the circle. */
+function card() {
+  const p = Net.latest(S); if (!p) return '';
+  return `<button class="linkrow post-card" data-a="seepost" data-v="${esc(p.circle)}"><span class="faces" aria-hidden="true"><i>${initial(p.name)}</i></span><span><b>${esc(p.name)}</b>${S.circles.length > 1 && p.cname ? `<span class="small mute"> in ${esc(p.cname)}</span>` : ''}<span class="clamp">${esc(p.text)}</span></span>${CHEV}</button>`;
 }
 /* Once someone has chosen a pace, a single missed day doesn't ask again. */
 const comingBack = () => C.missedRun() > (S.settledOn === null ? 0 : 1) && !C.today() && S.settledOn !== S.day && C.late(C.finish());
@@ -102,8 +109,8 @@ function Reading(c, tell) {
   const s1 = C.surah(a), s2 = C.surah(b), j1 = C.juzOf(a), j2 = C.juzOf(b), fr = Net.friends(S), friends = fr.length;
   return `<div><h2 class="b">${done ? `${cap(range(a, b))} done` : `Read ${range(a, b)}`}</h2><p class="mute" style="margin-top:6px">${esc(s1)}${s1 !== s2 ? ` to ${esc(s2)}` : ''}, juz ${j1}${j1 === j2 ? '' : `${j2 - j1 > 1 ? ' to' : ' and'} ${j2}`}</p><div class="slots">${slots}</div></div>
   <div class="stack">${done ? tell : `<button class="btn" data-a="all">I've read ${got ? `the other ${left > 1 ? `${left} pages` : 'page'}` : por > 1 ? `all ${por} pages` : 'my page'}</button>`}<button class="btn q" data-a="stop">${done ? 'Change the page I stopped at' : 'I stopped at a different page'}</button></div>
-  ${c && c.duas.length ? `<p class="note">${esc(list(c.duas))} said barakallah for your reading today.</p>` : ''}
-  <div>${c ? `<button class="linkrow" data-a="tab" data-v="circle">${friends ? `<span class="faces" aria-hidden="true">${fr.slice(0, 4).map(h => `<i>${initial(h.name)}</i>`).join('')}</span>` : ''}<span>${friends ? `${pl(friends, 'friend')} read today` : S.circles.length > 1 ? 'See your circles' : 'See your circle'}</span>${CHEV}</button>` : ''}
+  ${c && c.duas.length ? `<p class="note love">${HEART}<span>${esc(list(c.duas))} sent you ${c.duas.length > 1 ? 'hearts' : 'a heart'} for today's reading.</span></p>` : ''}
+  ${card()}<div>${c ? `<button class="linkrow" data-a="tab" data-v="circle">${friends ? `<span class="faces" aria-hidden="true">${fr.slice(0, 4).map(h => `<i>${initial(h.name)}</i>`).join('')}</span>` : ''}<span>${friends ? `${pl(friends, 'friend')} read today` : S.circles.length > 1 ? 'See your circles' : 'See your circle'}</span>${CHEV}</button>` : ''}
   <button class="linkrow" data-a="tab" data-v="journey"><span>You finish on ${fmt(fin)}, ${C.when(fin)}, insyāAllāh</span>${CHEV}</button></div>`;
 }
 
@@ -159,11 +166,19 @@ function Circle() {
   return wrap(`${pick}${fail}${S.code ? '<p class="small mute" role="status">Joining the new circle…</p>' : ''}<svg class="circle" viewBox="0 0 350 300" role="img" aria-label="${n} of ${total} in ${cn} have read today">${pic}<text x="175" y="156" text-anchor="middle" font-size="42" font-weight="500" fill="var(--ink)">${n} of ${total}</text><text x="175" y="182" text-anchor="middle" font-size="15" fill="var(--mute)">read today</text></svg>
   ${down ? `<p class="small mute" role="status">The circle could not be reached. Last updated ${new Date(Net.N.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</p>` : ''}
   <p>${total === 1 ? 'You are the first one here. Invite your friends to take a seat.' : 'Open seats are for anyone still to read. One page is enough to take yours.'}</p>
-  <div class="stack">${total === 1 ? `<button class="btn" data-a="open" data-v="invite">${WA}Invite friends</button>` : `<button class="btn" data-a="open" data-v="cheer">${WA}Encourage the circle</button><button class="btn q" data-a="open" data-v="invite">Invite someone</button>`}</div>
-  ${c.here.length ? `<div>${c.here.map(h => { const y = c.mine.includes(h.id); return `<div class="feed"><span class="faces" aria-hidden="true"><i>${initial(h.name)}</i></span><div>${esc(h.name)}<br><span class="small mute">${+h.page ? `On page ${+h.page}` : 'Read today'}</span></div><button class="bar" data-a="react" data-v="${esc(h.id)}" aria-pressed="${y}" aria-label="${y ? 'Barakallah sent to' : 'Say barakallah to'} ${esc(h.name)}">${y ? 'Barakallah sent' : 'Say barakallah'}</button></div>`; }).join('')}</div>` : ''}
+  <div class="stack">${total === 1 ? `<button class="btn" data-a="open" data-v="invite">${WA}Invite friends</button><button class="btn q" data-a="open" data-v="write">Write to the circle</button>` : `<button class="btn" data-a="open" data-v="write">Write to the circle</button><button class="btn q" data-a="open" data-v="invite">Invite someone</button>`}</div>
+  ${c.here.length ? `<div>${c.here.map(h => { const y = c.mine.includes(h.id); return `<div class="feed"><span class="faces" aria-hidden="true"><i>${initial(h.name)}</i></span><div>${esc(h.name)}<br><span class="small mute">${+h.page ? `On page ${+h.page}` : 'Read today'}</span></div><button class="heart" data-a="react" data-v="${esc(h.id)}" aria-pressed="${y}" aria-label="${y ? 'Heart sent to' : 'Send a heart to'} ${esc(h.name)}">${HEART}</button></div>`; }).join('')}</div>` : ''}
+  ${Posts(c)}
   ${c.total ? `<div class="note"><h3>${c.total.toLocaleString('en-US')} ${c.total === 1 ? 'page' : 'pages'} read together</h3><p style="margin-top:6px">${k ? `That is ${pl(k, 'full khatmah')} as a circle, and ${pl(c.total - k * PAGES, 'page')} into the next.` : `${pl(PAGES - c.total, 'more page')} to the circle's first shared khatmah.`}</p></div>` : ''}
   <div>${room ? row('start', 'Start another circle', 'For family, friends or colleagues. Only people you invite can join.') + row('more', 'Join another circle', 'Paste an invite link someone sent you.') : ''}${row('leave', `Leave ${cn}`, many ? 'Your other circles stay as they are.' : 'Removes your name and check-ins from it.')}</div>`);
 }
+
+function ago(at) {
+  const d = new Date(at), day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), g = Math.round((day(new Date()) - day(d)) / 864e5);
+  const t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return g <= 0 ? `Today, ${t}` : g === 1 ? `Yesterday, ${t}` : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+}
+const Posts = c => `<section class="stack" id="posts"><h2 style="font-size:20px">Messages</h2>${c.posts.length ? `<div>${c.posts.map(p => `<article class="post"><div class="row"><span class="faces" aria-hidden="true"><i>${initial(p.name)}</i></span><div class="by"><b>${esc(p.name)}</b><br><span class="small mute">${ago(p.at)}</span></div>${p.by === S.id ? `<button class="bar" data-a="unpost" data-v="${esc(p.id)}">Delete</button>` : ''}</div><p class="msg">${esc(p.text)}</p></article>`).join('')}</div>` : '<p class="mute">No messages yet. A few kind words can help someone open their mushaf today.</p>'}</section>`;
 
 /* ---------- you ---------- */
 const sw = (a, on, t, sub = '') => `<button class="sw" role="switch" aria-checked="${!!on}" data-a="${a}"><span>${t}${sub ? `<br><span class="small mute">${sub}</span>` : ''}</span><i></i></button>`;
@@ -231,7 +246,10 @@ const steps = l => `<ol class="steps">${l.map(x => `<li>${x}</li>`).join('')}</o
 const SHEETS = {
   stop() { const lo = C.before(), hi = Math.min(PAGES, lo + 60); return ['Which page did you stop at?', `<p class="mute">You began today at page ${lo + 1}.</p>${stepper('tmp', ui.tmp, `<span id="tn">${tmpNote()}</span>`, lo, hi)}<input type="range" id="rg" min="${lo}" max="${hi}" value="${ui.tmp}" aria-label="Last page read"><button class="btn" data-a="savestop">Save</button>`]; },
   share: () => [inCircle() ? 'Tell the circle' : 'Share on WhatsApp', send(shareText(), 'Your message')],
-  cheer: () => ['Encourage the circle', `<div class="stack" role="radiogroup" aria-label="Message">${CHEER.map((c, i) => `<button class="opt" role="radio" data-a="pick" data-v="${i}" aria-checked="${ui.tmp === i}">${c}</button>`).join('')}</div>${send(CHEER[ui.tmp] || CHEER[0])}`],
+  write() {
+    const cn = esc(shown().name || 'the circle');
+    return [`Write to ${cn}`, `<p class="mute">Everyone in ${cn} can read it in the app. The organiser can also see it in the sheet.</p><label for="pm">Your message<textarea id="pm" maxlength="1000" placeholder="A few words for the circle">${esc(ui.ptext)}</textarea></label>${ui.bad ? `<p role="alert">${esc(ui.bad)}</p>` : ''}<div class="stack"><button class="btn" data-a="post" ${ui.busy ? 'disabled' : ''}>${ui.busy ? 'Posting…' : `Post to ${cn}`}</button><a class="btn q" id="wa" href="${esc(wa(ui.ptext))}" target="_blank" rel="noopener">Send on WhatsApp instead</a></div><section class="stack"><h3>Need a start?</h3><div class="stack" role="group" aria-label="Ready-made messages">${CHEER.map((m, i) => `<button class="opt" data-a="fill" data-v="${i}">${esc(m)}</button>`).join('')}</div></section>`];
+  },
   invite() { const c = shown(); return [c.name ? `Invite friends to ${esc(c.name)}` : 'Invite friends', `<p class="mute">Anyone with this link can join, so share it only with people you know.</p>${send(inviteText(c), 'Your message')}`]; },
   start: () => ['Start a new circle', `<p>A circle of your own, for family, friends or colleagues. Only people you send its link to can join.</p><label for="cn">Name of the circle<input id="cn" type="text" maxlength="24" autocomplete="off" enterkeyhint="done" placeholder="For example, Family" value="${esc(ui.cname)}"></label>${ui.bad ? `<p role="alert">${esc(ui.bad)}</p>` : ''}<button class="btn" data-a="start" ${ui.busy ? 'disabled' : ''}>${ui.busy ? 'Starting the circle…' : 'Start the circle'}</button><p class="small mute">Each circle sees only its own members. Your reading counts in all your circles.</p>`],
   more: () => ['Join another circle', `<p class="mute">Your other circles stay as they are.</p>${joinBox()}`],
@@ -269,7 +287,7 @@ function Sheet() {
 const TOUR = {
   today: { top: 1, at: ['.slots,.in > .stack'], say: () => [C.split(C.portion())[0]?.p < 0 ? 'Tap the book when you\'ve read your pages' : 'Tap a prayer when you\'ve read its pages', 'Or log the whole day with the big button. If you stopped somewhere else, save that page instead. Even one page counts.'] },
   journey: { top: 1, at: ['.week:has(.now)', '.week'], say: () => ['Each day you read lights a moon', 'If you miss a day, you carry on from the same page. If you read but forgot to log it, tap that day\'s moon.'] },
-  circle: { at: ['.circle'], say: () => ['Your seat fills when you read', 'An open seat is someone still to read today. The app never shows who. When a friend has read, you can say barakallah.'] },
+  circle: { at: ['.circle'], say: () => ['Your seat fills when you read', 'An open seat is someone still to read today. The app never shows who. Send a heart to friends who have read, or write a few words to the circle.'] },
   you: { at: ['.rows'], say: () => ['Make the plan fit your days', 'Change your pages, take days off or set reminders here. Further down, you can save your reading in case you change phones.'] }
 };
 const tips = () => S.tour === 'circle' ? ['circle'] : Object.keys(TOUR).filter(k => k !== 'circle' || k === ui.step || (Net.on && inCircle() && !TROUBLE[Net.status]));
@@ -325,6 +343,7 @@ function render() {
   root.innerHTML = `<div class="view ${S.started ? '' : 'ob'}" ${ui.sheet || tip ? 'inert' : ''}>${S.started ? VIEWS[ui.tab]() + nav() : Welcome()}</div>${ui.sheet ? `<div class="${isNew ? 'fresh' : ''}">${Sheet()}</div>` : tip ? `<div class="${tip !== lastTip ? 'fresh' : ''}">${Tip(tip)}</div>` : ''}`;
   const scr = root.querySelector('.scr'); scr.scrollTop = y;
   if (view === 'journey' && view !== lastView && S.day >= 30) { const m = C.months().find(q => S.day < q.a + q.n), el = m && scr.querySelector(`[data-m="${m.a}"]`); if (el) scr.scrollTop = el.offsetTop - 24; }
+  if (ui.toPosts && view === 'circle') { const el = scr.querySelector('#posts'); if (el) { scr.scrollTop = el.offsetTop - 16; ui.toPosts = false; } }
   if ($('.sheet') && !isNew) $('.sheet').scrollTop = sy;
   if (tip) place();
   const lit = $('#lit'); if (lit && S.started) requestAnimationFrame(() => requestAnimationFrame(() => { lit.style.opacity = ui.glow; }));
@@ -358,16 +377,27 @@ function useLink() {
   if (!inCircle()) Net.reset();
   S.code = l.code; return 'join';
 }
+const POST_FAIL = { offline: 'The circle could not be reached. Your message is still here, so try again when you are online.', many: 'You have posted 10 messages today. Try again tomorrow.', member: 'You are no longer in this circle.', server: 'The message could not be posted. Try again in a while.' };
 const START_FAIL = { offline: 'The circle could not be reached. Try again when you are online.', started: 'You have started 3 circles, the most one person can start.', many: 'You are in 5 circles, the most one person can be in. Leave one to start another.', limit: 'No more circles can be started here. Ask the organiser.', server: 'The circle could not be started. Try again in a while.' };
 const ACT = {
   tab(v) { ui.tab = v; ui.bad = ''; hideToast(); if (v === 'circle') { Net.clearFail(); syncNow(); } },
   pickc(v) { S.cur = v; },
+  seepost(v) { S.cur = v; ui.tab = 'circle'; ui.toPosts = true; syncNow(); },
+  fill(v) { ui.ptext = CHEER[+v]; ui.bad = ''; },
+  post() {
+    ui.ptext = $('#pm').value; const t = ui.ptext.trim();
+    if (!t) { ui.bad = 'Write something first.'; return; }
+    const c = shown(), cn = c.name || 'the circle'; ui.bad = ''; ui.busy = true; render();
+    Net.say(S, c.id, t).then(e => { ui.busy = false; if (!e) { ui.sheet = null; ui.ptext = ''; toast(`Posted to ${cn}`); } else ui.bad = POST_FAIL[e] || POST_FAIL.server; render(); });
+    return false;
+  },
+  unpost(v) { ask('Delete this message?', 'It disappears for everyone in the circle.', 'Delete it', () => Net.unsay(S, v).then(ok => { if (!ok) toast('The circle could not be reached. Try again when you are online.'); refresh(); })); },
   slot(v, el) { v = +v; setToday(C.today() >= v ? v - +el.dataset.n : v); },
   all() { setToday(C.portion()); },
   stop() { hideToast(); ui.tmp = C.today() ? C.pos() : Math.min(PAGES, C.before() + C.portion()); ui.sheet = 'stop'; },
   open(v) { ui.sheet = v; ui.tmp = v === 'off' ? 3 : 0; ui.bad = ''; ui.cname = ''; hideToast(); },
   close() { if (ui.busy) return false; ui.sheet = null; ui.ask = null; ui.bad = ''; },
-  tmp(v) { ui.tmp += +v; }, tmpoff(v) { ui.tmp += +v; }, tmpday(v) { ui.tmp += +v; }, pick(v) { ui.tmp = +v; },
+  tmp(v) { ui.tmp += +v; }, tmpoff(v) { ui.tmp += +v; }, tmpday(v) { ui.tmp += +v; },
   savestop() { ui.sheet = null; setToday(ui.tmp - C.before()); },
   saveoff() { A.daysOff(ui.tmp); ui.sheet = null; toast(`${pl(ui.tmp, 'day')} off. Your place is kept.`, prev); },
   endoff() { A.endOff(); toast('Welcome back', prev); },
@@ -443,6 +473,7 @@ document.addEventListener('input', e => {
   if (t.id === 'nm') { S.name = t.value; save(); }
   if (t.id === 'jl') ui.join = t.value;
   if (t.id === 'cn') ui.cname = t.value;
+  if (t.id === 'pm') { ui.ptext = t.value; const a = $('#wa'); if (a) a.href = wa(t.value); }
   if (t.dataset.time && /^\d\d:\d\d/.test(t.value)) { S.times[t.dataset.time] = t.value.slice(0, 5); save(); }
 });
 document.addEventListener('change', e => { if (e.target.id === 'fp') { S.from = clamp(Math.round(+e.target.value) || 1, 1, PAGES) - 1; render(); } });

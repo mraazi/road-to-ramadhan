@@ -76,6 +76,15 @@ export async function react(S, to, yes, done) {
   catch { c.mine = was; status = 'offline'; }
   done();
 }
+/* Posts a message to one circle. Returns '' when it is posted, or why it was not. */
+export async function say(S, circle, text) {
+  await settle();
+  try { const r = await post(S, { a: 'post', circle, text }); if (r.ok && r.circles) { take(S, r); return ''; } return r.error || 'server'; }
+  catch { return 'offline'; }
+}
+export async function unsay(S, id) {
+  try { const r = await post(S, { a: 'unpost', post: id }); if (r.ok) take(S, r); return !!r.ok; } catch { return false; }
+}
 /* Returns the new circle's id, or why it could not be started. */
 export async function start(S, name) {
   await settle();
@@ -96,7 +105,13 @@ export async function leave(S, id) {
 export function circle(S) {
   const c = N.circle, list = c && c.circles; if (!list || !list.length) return null;
   const one = list.find(x => x.id === S.cur) || list[0], now = c.date === C.iso(S.day);
-  return { id: one.id, name: one.name, code: one.code, members: one.members, total: one.total, here: now ? one.here.filter(h => h.id !== S.id) : [], duas: now ? c.duas : [], mine: now ? c.mine : [] };
+  return { id: one.id, name: one.name, code: one.code, members: one.members, total: one.total, here: now ? one.here.filter(h => h.id !== S.id) : [], duas: now ? c.duas : [], mine: now ? c.mine : [], posts: one.posts || [] };
+}
+/* The newest message from someone else, in any of your circles, if it is under a day and a half old. */
+export function latest(S) {
+  const c = N.circle; let best = null; if (!c || !c.circles) return null;
+  for (const x of c.circles) for (const p of x.posts || []) if (p.by !== S.id && Date.now() - Date.parse(p.at) < 36 * 36e5 && (!best || p.at > best.at)) best = { ...p, circle: x.id, cname: x.name };
+  return best;
 }
 /* Everyone who read today, across all your circles, each once. */
 export function friends(S) {
