@@ -1,4 +1,4 @@
-/* The shared circle. Sends only name and check-ins, keeps working offline, catches up later. */
+/* The shared circles. Sends only name and check-ins, keeps working offline, catches up later. */
 import { API } from './config.js';
 import * as C from './core.js';
 
@@ -7,7 +7,9 @@ const KEY = 'r2r.net', EMPTY = () => ({ sent: {}, circle: null, at: 0 });
 export let N = EMPTY();
 try { N = { ...N, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch {}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(N)); } catch {} };
-export let status = 'idle';                                     // idle | busy | live | offline | code | full | key | server
+export let status = 'idle';                                     // idle | busy | live | offline | key | server
+export let failed = '';                                         // why the last invite link didn't work: code | full | many
+export const clearFail = () => { failed = ''; };
 export const reset = () => { N = EMPTY(); status = 'idle'; save(); };
 export const adopt = () => { N.sent = {}; save(); };
 
@@ -22,15 +24,25 @@ async function post(S, body) {
   try {
     /* A plain-text body keeps this a simple request, which Apps Script needs. */
     const r = await fetch(API, { method: 'POST', signal: stop.signal,
-      body: JSON.stringify({ id: S.id, key: S.key, code: S.code, name: S.name, date: C.iso(S.day), ...body }) });
+      body: JSON.stringify({ id: S.id, key: S.key, name: S.name, date: C.iso(S.day), ...body }) });
     return await r.json();
   } finally { clearTimeout(t); }
 }
 
-function take(S, r) {
-  if (!r.ok) { status = ['code', 'full', 'key'].includes(r.error) ? r.error : 'server'; return; }
+/* asked: the invite code this request tried to join with. */
+function take(S, r, asked = '') {
+  /* A script from before circles answers for its one circle. */
+  if (r.ok && !r.circles && 'members' in r) r = { ...r, circles: [{ id: 'main', name: '', code: r.code || asked, members: r.members, here: r.here, total: r.total }], joined: asked ? 'main' : undefined };
+  if (asked && S.code === asked) S.code = '';
+  if (!r.ok) {
+    /* Not a member anywhere: the link was dead, or the organiser took this person out. */
+    if (['code', 'full', 'many'].includes(r.error)) { failed = r.error; S.circles = []; S.cur = ''; N.circle = null; status = 'idle'; save(); return; }
+    status = r.error === 'key' ? 'key' : 'server'; return;
+  }
   status = 'live'; N.circle = r; N.at = Date.now();
-  if (r.code) S.code = r.code;
+  S.circles = r.circles.map(c => ({ id: c.id, name: c.name, code: c.code }));
+  if (r.joined) S.cur = r.joined;
+  if (r.fail) failed = r.fail;
   const d = C.indexOf(r.ramadhan);
   if (d >= 58 && d <= 61) S.ram = d;
   save();
@@ -38,22 +50,23 @@ function take(S, r) {
 
 let running = false, again = false, timer;
 export async function sync(S, done) {
-  if (!on || !S.code || !S.name || !S.started) return;
+  if (!on || !S.name || !S.started || (!S.code && !S.circles.length)) return;
   if (running) { again = true; return; }
   running = true;
   if (!N.circle && status !== 'busy') { status = 'busy'; done(); }
   try {
-    const sent = changes(S).map(i => [i, wanted(S, i)]), who = S.id;
-    const r = await post(S, { a: 'sync', days: sent.map(([i, w]) => { const [y, p, g] = w.split('|'); return [C.iso(i), y ? 1 : 0, num(p), num(g)]; }) });
-    if (S.id === who && S.code) {
-      if (r.ok) for (const [i, w] of sent) if (w) N.sent[i] = w; else delete N.sent[i];
-      take(S, r);
+    const sent = changes(S).map(i => [i, wanted(S, i)]), who = S.id, asked = S.code;
+    const r = await post(S, { a: 'sync', code: asked || undefined, days: sent.map(([i, w]) => { const [y, p, g] = w.split('|'); return [C.iso(i), y ? 1 : 0, num(p), num(g)]; }) });
+    if (S.id === who) {
+      if (r.ok && (!r.circles || r.circles.length)) for (const [i, w] of sent) if (w) N.sent[i] = w; else delete N.sent[i];
+      take(S, r, asked);
     }
   } catch { status = 'offline'; }
   running = false; done();
   if (again) { again = false; sync(S, done); }
 }
 export const soon = (get, done) => { clearTimeout(timer); timer = setTimeout(() => sync(get(), done), 900); };
+const settle = async () => { clearTimeout(timer); again = false; while (running) await new Promise(r => setTimeout(r, 60)); };
 
 export async function react(S, to, yes, done) {
   const c = N.circle; if (!c) return;
@@ -63,12 +76,31 @@ export async function react(S, to, yes, done) {
   catch { c.mine = was; status = 'offline'; }
   done();
 }
-/* Waits for a check-in already on its way, which would otherwise add the person back. */
-export async function leave(S) { clearTimeout(timer); again = false; while (running) await new Promise(r => setTimeout(r, 60)); const r = await post(S, { a: 'leave' }); if (r.ok) reset(); return !!r.ok; }
+/* Returns the new circle's id, or why it could not be started. */
+export async function start(S, name) {
+  await settle();
+  try { const r = await post(S, { a: 'start', circle: name }); if (r.ok && r.joined) { take(S, r); return { id: r.joined }; } return { error: r.error || 'server' }; }
+  catch { return { error: 'offline' }; }
+}
+/* Leaves one circle. Leaving the last one deletes the person from the sheet: returns 'one', 'all' or false.
+   Waits for a check-in already on its way, which would otherwise add the person back. */
+export async function leave(S, id) {
+  await settle();
+  const r = await post(S, { a: 'leave', circle: id });
+  if (!r.ok) return false;
+  if (r.left === 'one') { if (r.circles) take(S, r); else S.circles = S.circles.filter(c => c.id !== id); return 'one'; }
+  reset(); return 'all';
+}
 
-/* Yesterday's circle is never shown as today's. */
+/* The circle on screen. Yesterday's readers are never shown as today's. */
 export function circle(S) {
-  const c = N.circle; if (!c) return null;
-  const now = c.date === C.iso(S.day);
-  return { members: c.members, total: c.total, here: now ? c.here.filter(h => h.id !== S.id) : [], duas: now ? c.duas : [], mine: now ? c.mine : [] };
+  const c = N.circle, list = c && c.circles; if (!list || !list.length) return null;
+  const one = list.find(x => x.id === S.cur) || list[0], now = c.date === C.iso(S.day);
+  return { id: one.id, name: one.name, code: one.code, members: one.members, total: one.total, here: now ? one.here.filter(h => h.id !== S.id) : [], duas: now ? c.duas : [], mine: now ? c.mine : [] };
+}
+/* Everyone who read today, across all your circles, each once. */
+export function friends(S) {
+  const c = N.circle; if (!c || !c.circles || c.date !== C.iso(S.day)) return [];
+  const seen = new Map(); for (const x of c.circles) for (const h of x.here) if (h.id !== S.id) seen.set(h.id, h);
+  return [...seen.values()];
 }

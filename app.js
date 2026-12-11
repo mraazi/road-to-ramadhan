@@ -13,13 +13,15 @@ const localDay = () => { const t = location.hostname === 'localhost' && new URLS
 
 /* ---------- saved state ---------- */
 let S, storing = true, saved = '', stored = '';      // saved: what S was at the last save; stored: the text on the phone
-const ui = { tab: 'today', ob: 0, sheet: null, tmp: 0, pick: 0, ask: null, join: '', bad: '', glow: null, step: null };
+const ui = { tab: 'today', ob: 0, sheet: null, tmp: 0, pick: 0, ask: null, join: '', bad: '', glow: null, step: null, cname: '', busy: false };
+const ID = /^[A-Za-z0-9_-]{1,64}$/;
 /* Anything read from storage or a link is rebuilt field by field, so a damaged copy can't break the app. */
 function clean(x) {
   if (!x || x.v !== 1 || typeof x !== 'object') return null;
   const f = C.fresh(localDay()), int = (v, d, a, b) => Number.isFinite(+v) && v !== null ? clamp(Math.round(+v), a, b) : d;
   const days = (o, max) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([k, v]) => /^\d{1,4}$/.test(k) && +v > 0).map(([k, v]) => [k, Math.min(max, Math.round(+v))]));
-  return { ...f, id: /^[a-z0-9]{16}$/.test(x.id) ? x.id : '', key: /^[a-z0-9]{32}$/.test(x.key) ? x.key : '', code: /^[A-Za-z0-9_-]{1,64}$/.test(x.code) ? x.code : '',
+  return { ...f, id: /^[a-z0-9]{16}$/.test(x.id) ? x.id : '', key: /^[a-z0-9]{32}$/.test(x.key) ? x.key : '', code: ID.test(x.code) ? x.code : '', cur: ID.test(x.cur) ? x.cur : '',
+    circles: (Array.isArray(x.circles) ? x.circles : []).filter(c => c && ID.test(c.id)).slice(0, 8).map(c => ({ id: c.id, name: readName(c.name || ''), code: ID.test(c.code) ? c.code : '' })),
     name: readName(x.name || ''), started: !!x.started, tour: ['all', 'circle'].includes(x.tour) ? x.tour : '', joined: int(x.joined, f.day, 0, 5000), rs: int(x.rs, f.day, 0, 5000), from: int(x.from, 0, 0, PAGES - 1),
     log: days(x.log, PAGES), off: days(x.off, 1), base: int(x.base, 10, 1, 40), fri: x.fri ? 2 : 0, pray: f.pray.map((v, i) => Array.isArray(x.pray) ? (x.pray[i] ? 1 : 0) : v),
     times: f.times.map((v, i) => /^\d\d:\d\d$/.test(x.times?.[i]) ? x.times[i] : v), pages: x.pages !== false, ram: int(x.ram, 59, 58, 61), settledOn: x.settledOn ?? null,
@@ -33,7 +35,10 @@ function save() { const now = JSON.stringify(S); if (now === saved) return; try 
 
 /* ---------- links ---------- */
 const home = () => location.origin + location.pathname.replace(/index\.html$/, '');
-const inviteLink = () => `${home()}#join-${S.code}`;
+const inviteLink = c => `${home()}#join-${c.code}`;
+/* In a circle, or on the way into one. */
+const inCircle = () => !!(S.code || S.circles.length);
+const shown = () => Net.circle(S) || S.circles.find(c => c.id === S.cur) || S.circles[0] || { name: '', code: '' };
 const pack = () => { const { day, ...x } = S; return btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(x)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
 const privateLink = () => `${home()}#me-${pack()}`;
 function unpack(t) {
@@ -45,8 +50,9 @@ function fromHash() {
   history.replaceState(null, '', location.pathname + location.search);
   if (l.code) {
     if (!S.started) { S.code = l.code; ui.ob = 0; }
-    else if (!S.code) { S.code = l.code; S.tour = S.tour || 'circle'; ui.tab = 'circle'; toast('You joined the circle'); }
-    else if (S.code !== l.code) ask('Join this circle instead?', 'You are already in a circle. Joining this one sends your check-ins there from now on.', 'Join this circle', () => { S.code = l.code; Net.reset(); ui.tab = 'circle'; });
+    else { const known = S.circles.find(c => c.code === l.code), alone = !inCircle(); ui.tab = 'circle'; ui.sheet = null; Net.clearFail();
+      /* A link to a circle you are in opens it. Any other joins it too: your other circles stay. */
+      if (known) S.cur = known.id; else if (S.code !== l.code) { if (alone) { Net.reset(); S.tour = S.tour || 'circle'; } S.code = l.code; } }
   } else if (!l.me) toast('That reading link is incomplete. Copy it again and reopen it.');
   else if (!S.started) restore(l.me);
   else if (l.me.id !== S.id || JSON.stringify(l.me.log) !== JSON.stringify(S.log)) ask('Use the reading from this link?', `It is on page ${pageIn(l.me)}. It replaces what is on this phone, which is on page ${pageIn(S)}.`, 'Use the link', () => restore(l.me));
@@ -66,7 +72,7 @@ function skyHead() {
   return `<div class="sky">${sky(h.d, shown)}<div class="say"><h1>${t}</h1><p>${fmt(S.day)}, ${h.d} ${esc(h.m)}</p></div></div>`;
 }
 function Today() {
-  const c = Net.circle(S), tell = `<button class="btn" data-a="open" data-v="share">${WA}${S.code ? 'Tell the circle' : 'Share on WhatsApp'}</button>`;
+  const c = Net.circle(S), tell = `<button class="btn" data-a="open" data-v="share">${WA}${inCircle() ? 'Tell the circle' : 'Share on WhatsApp'}</button>`;
   return `<div class="scr">${skyHead()}<div class="in">${C.waiting() ? Waiting() : C.pos() >= PAGES ? Finished(c, tell) : S.off[S.day] && !C.today() ? DayOff() : comingBack() ? WelcomeBack() : Reading(c, tell)}</div></div>`;
 }
 /* Once someone has chosen a pace, a single missed day doesn't ask again. */
@@ -93,11 +99,11 @@ function Reading(c, tell) {
     const part = clamp((got - end + s.n) / s.n, 0, 1), name = s.p < 0 ? 'Any time' : PRAY[s.p];
     return `<button class="slot" data-a="slot" data-v="${end}" data-n="${s.n}" aria-pressed="${got >= end}" aria-label="${name}, ${range(f, l)}">${spread(clamp(part * 2, 0, 1), clamp(part * 2 - 1, 0, 1))}<b>${name}</b><span>${f === l ? f : `${f}–${l}`}</span></button>`;
   }).join('');
-  const s1 = C.surah(a), s2 = C.surah(b), j1 = C.juzOf(a), j2 = C.juzOf(b), friends = c ? c.here.length : 0;
+  const s1 = C.surah(a), s2 = C.surah(b), j1 = C.juzOf(a), j2 = C.juzOf(b), fr = Net.friends(S), friends = fr.length;
   return `<div><h2 class="b">${done ? `${cap(range(a, b))} done` : `Read ${range(a, b)}`}</h2><p class="mute" style="margin-top:6px">${esc(s1)}${s1 !== s2 ? ` to ${esc(s2)}` : ''}, juz ${j1}${j1 === j2 ? '' : `${j2 - j1 > 1 ? ' to' : ' and'} ${j2}`}</p><div class="slots">${slots}</div></div>
   <div class="stack">${done ? tell : `<button class="btn" data-a="all">I've read ${got ? `the other ${left > 1 ? `${left} pages` : 'page'}` : por > 1 ? `all ${por} pages` : 'my page'}</button>`}<button class="btn q" data-a="stop">${done ? 'Change the page I stopped at' : 'I stopped at a different page'}</button></div>
   ${c && c.duas.length ? `<p class="note">${esc(list(c.duas))} said barakallah for your reading today.</p>` : ''}
-  <div>${c ? `<button class="linkrow" data-a="tab" data-v="circle">${friends ? `<span class="faces" aria-hidden="true">${c.here.slice(0, 4).map(h => `<i>${initial(h.name)}</i>`).join('')}</span>` : ''}<span>${friends ? `${pl(friends, 'friend')} read today` : 'See your circle'}</span>${CHEV}</button>` : ''}
+  <div>${c ? `<button class="linkrow" data-a="tab" data-v="circle">${friends ? `<span class="faces" aria-hidden="true">${fr.slice(0, 4).map(h => `<i>${initial(h.name)}</i>`).join('')}</span>` : ''}<span>${friends ? `${pl(friends, 'friend')} read today` : S.circles.length > 1 ? 'See your circles' : 'See your circle'}</span>${CHEV}</button>` : ''}
   <button class="linkrow" data-a="tab" data-v="journey"><span>You finish on ${fmt(fin)}, ${C.when(fin)}, insyāAllāh</span>${CHEV}</button></div>`;
 }
 
@@ -126,13 +132,16 @@ function Journey() {
 }
 
 /* ---------- circle ---------- */
-const TROUBLE = { code: 'This invite link no longer works. Ask the organiser for the new one.', full: 'This circle is full. Ask the organiser to make room.', key: 'The circle does not recognise this phone. Open your own saved reading link, or ask the organiser for help.' };
+const TROUBLE = { key: 'The circle does not recognise this phone. Open your own saved reading link, or ask the organiser for help.' };
+const FAILED = { code: 'That invite link no longer works. Ask whoever sent it for the new one.', full: 'That circle is full, so the link could not add you. Ask whoever sent it to make room.', many: 'You are in 5 circles, the most one person can be in. Leave one to join another.' };
+const joinBox = () => `<label for="jl">Paste your invite link<input id="jl" type="text" autocomplete="off" autocapitalize="none" value="${esc(ui.join)}" placeholder="https://"></label>${ui.bad ? `<p role="alert">${esc(ui.bad)}</p>` : ''}<button class="btn" data-a="join">Join the circle</button>`;
+const row = (v, t, sub, dis) => `<button class="linkrow" data-a="open" data-v="${v}" ${dis ? 'disabled' : ''}><span>${t}<br><span class="small mute">${sub}</span></span>${CHEV}</button>`;
 function Circle() {
-  const wrap = x => `<div class="scr"><div class="in top"><h1>Your circle</h1>${x}</div></div>`;
-  const join = `<label for="jl">Paste your invite link<input id="jl" type="text" autocomplete="off" autocapitalize="none" value="${esc(ui.join)}" placeholder="https://"></label>${ui.bad ? `<p role="alert">${esc(ui.bad)}</p>` : ''}<button class="btn" data-a="join">Join the circle</button>`;
+  const many = S.circles.length > 1, fail = Net.failed ? `<p class="note" role="alert">${FAILED[Net.failed]}</p>` : '';
+  const wrap = x => `<div class="scr"><div class="in top"><h1>${many ? 'Your circles' : 'Your circle'}</h1>${x}</div></div>`;
   if (!Net.on) return wrap('<p>You are reading on your own for now. Your progress is saved on this phone.</p><p class="mute">The shared circle has not been connected yet. The organiser does this once for everyone.</p>');
-  if (!S.code) return wrap(`<p>You are reading on your own. Join a circle to see how many of your friends read today.</p>${join}`);
-  if (TROUBLE[Net.status]) return wrap(`<div class="note"><h3>You're not connected</h3><p style="margin-top:6px">${TROUBLE[Net.status]}</p></div>${join}`);
+  if (!inCircle()) return wrap(`${fail}<p>You are reading on your own. Join a circle to see how many of your friends read today.</p>${joinBox()}`);
+  if (TROUBLE[Net.status]) return wrap(`<div class="note"><h3>You're not connected</h3><p style="margin-top:6px">${TROUBLE[Net.status]}</p></div>${joinBox()}`);
   const c = Net.circle(S), down = Net.status === 'offline' || Net.status === 'server';
   if (!c) return wrap(down ? '<p>The circle could not be reached. Your reading is saved on this phone and is sent when you are back online.</p><button class="btn s" data-a="sync">Try again</button>' : '<p class="mute" role="status">Finding your circle…</p>');
   const me = (S.log[S.day] || 0) > 0, total = Math.max(c.members, c.here.length + 1), n = c.here.length + (me ? 1 : 0), r = Math.min(25, 360 / total);
@@ -145,12 +154,15 @@ function Circle() {
     return `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)})">${s.on ? `<circle r="${r}" fill="var(--lit)"/>` : `<circle r="${r - 1}" class="seat"/>`}${s.t && r > 10 ? `<text text-anchor="middle" dy=".34em" font-size="${(r * (k ? .68 : .56)).toFixed(1)}" font-weight="500" fill="${s.on ? '#122C48' : 'var(--ink)'}">${s.t}</text>` : ''}</g>`;
   }).join('');
   const k = Math.floor(c.total / PAGES);
-  return wrap(`<svg class="circle" viewBox="0 0 350 300" role="img" aria-label="${n} of ${total} in the circle have read today">${pic}<text x="175" y="156" text-anchor="middle" font-size="42" font-weight="500" fill="var(--ink)">${n} of ${total}</text><text x="175" y="182" text-anchor="middle" font-size="15" fill="var(--mute)">read today</text></svg>
+  const pick = many ? `<div class="chips" role="radiogroup" aria-label="Which circle">${S.circles.map(x => `<button class="chip" role="radio" data-a="pickc" data-v="${esc(x.id)}" aria-checked="${x.id === c.id}">${esc(x.name || 'Your circle')}</button>`).join('')}</div>` : c.name ? `<p class="mute" style="margin-top:-8px">${esc(c.name)}</p>` : '';
+  const room = S.circles.length < 5, cn = esc(c.name || 'this circle');
+  return wrap(`${pick}${fail}${S.code ? '<p class="small mute" role="status">Joining the new circle…</p>' : ''}<svg class="circle" viewBox="0 0 350 300" role="img" aria-label="${n} of ${total} in ${cn} have read today">${pic}<text x="175" y="156" text-anchor="middle" font-size="42" font-weight="500" fill="var(--ink)">${n} of ${total}</text><text x="175" y="182" text-anchor="middle" font-size="15" fill="var(--mute)">read today</text></svg>
   ${down ? `<p class="small mute" role="status">The circle could not be reached. Last updated ${new Date(Net.N.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</p>` : ''}
   <p>${total === 1 ? 'You are the first one here. Invite your friends to take a seat.' : 'Open seats are for anyone still to read. One page is enough to take yours.'}</p>
   <div class="stack">${total === 1 ? `<button class="btn" data-a="open" data-v="invite">${WA}Invite friends</button>` : `<button class="btn" data-a="open" data-v="cheer">${WA}Encourage the circle</button><button class="btn q" data-a="open" data-v="invite">Invite someone</button>`}</div>
   ${c.here.length ? `<div>${c.here.map(h => { const y = c.mine.includes(h.id); return `<div class="feed"><span class="faces" aria-hidden="true"><i>${initial(h.name)}</i></span><div>${esc(h.name)}<br><span class="small mute">${+h.page ? `On page ${+h.page}` : 'Read today'}</span></div><button class="bar" data-a="react" data-v="${esc(h.id)}" aria-pressed="${y}" aria-label="${y ? 'Barakallah sent to' : 'Say barakallah to'} ${esc(h.name)}">${y ? 'Barakallah sent' : 'Say barakallah'}</button></div>`; }).join('')}</div>` : ''}
-  ${c.total ? `<div class="note"><h3>${c.total.toLocaleString('en-US')} ${c.total === 1 ? 'page' : 'pages'} read together</h3><p style="margin-top:6px">${k ? `That is ${pl(k, 'full khatmah')} as a circle, and ${pl(c.total - k * PAGES, 'page')} into the next.` : `${pl(PAGES - c.total, 'more page')} to the circle's first shared khatmah.`}</p></div>` : ''}`);
+  ${c.total ? `<div class="note"><h3>${c.total.toLocaleString('en-US')} ${c.total === 1 ? 'page' : 'pages'} read together</h3><p style="margin-top:6px">${k ? `That is ${pl(k, 'full khatmah')} as a circle, and ${pl(c.total - k * PAGES, 'page')} into the next.` : `${pl(PAGES - c.total, 'more page')} to the circle's first shared khatmah.`}</p></div>` : ''}
+  <div>${room ? row('start', 'Start another circle', 'For family, friends or colleagues. Only people you invite can join.') + row('more', 'Join another circle', 'Paste an invite link someone sent you.') : ''}${row('leave', `Leave ${cn}`, many ? 'Your other circles stay as they are.' : 'Removes your name and check-ins from it.')}</div>`);
 }
 
 /* ---------- you ---------- */
@@ -162,15 +174,15 @@ function splitText() {
 }
 const SHARE = ['Show my page number', 'When this is off, only your name and that you read today are sent.'];
 function You() {
-  const row = (v, t, sub, dis) => `<button class="linkrow" data-a="open" data-v="${v}" ${dis ? 'disabled' : ''}><span>${t}<br><span class="small mute">${sub}</span></span>${CHEV}</button>`, shared = Net.on && S.code;
+  const shared = Net.on && inCircle();
   return `<div class="scr"><div class="in top"><h1>${esc(S.name || 'You')}</h1>
   ${storing ? '' : '<div class="note"><h3>This browser is not saving</h3><p style="margin-top:6px">Private browsing may be on. Open the app in a normal window to keep your reading.</p></div>'}
   <div class="rows">${row('plan', 'Reading plan', C.planText())}${row('off', 'Take days off', 'For travel, illness or any reason. Nobody is told.', C.pos() >= PAGES || C.waiting())}${row('remind', 'Reminders', 'Add them to your phone calendar.')}${row('name', 'Your name', S.name ? esc(S.name) : 'Not set')}</div>
   <section class="stack"><h3>I read after</h3>${chips()}<p class="small mute">${splitText()}</p></section>
-  ${shared ? `<section><h3>What your circle sees</h3>${sw('pages', S.pages, ...SHARE)}<p class="small mute">Your check-ins are kept in a Google Sheet that the organiser can open. Days off, your plan and your reminders stay on this phone.</p></section>` : ''}
+  ${shared ? `<section><h3>What your ${S.circles.length > 1 ? 'circles see' : 'circle sees'}</h3>${sw('pages', S.pages, ...SHARE)}<p class="small mute">Your check-ins are kept in a Google Sheet that the organiser can open. Days off, your plan and your reminders stay on this phone.</p></section>` : ''}
   <section class="stack"><h3>Ramadhan begins</h3>${shared ? `<p>${fmt(S.ram)}</p><p class="small mute">The organiser updates this for everyone after the moon sighting.</p>` : `<div class="chips" role="radiogroup" aria-label="Ramadhan begins">${[59, 60].map(r => `<button class="chip" role="radio" data-a="ram" data-v="${r}" aria-checked="${S.ram === r}">${fmt(r)}</button>`).join('')}</div><p class="small mute">Expected 8 February 2027. Change it once the moon sighting is announced and your plan adjusts.</p>`}</section>
   <section class="stack"><h3>Your mushaf</h3><p class="small mute">604 pages, Madani layout. Page numbers match the printed copy in your hands.</p></section>
-  <div><button class="linkrow" data-a="replay"><span>How the app works<br><span class="small mute">See the short tour again.</span></span>${CHEV}</button>${row('install', 'Put it on your home screen', 'It opens like any other app.')}${row('move', 'Save or move my reading', 'A private link that brings it back on any phone.')}${shared ? row('leave', 'Leave the circle', 'Removes your name and check-ins from it.') : ''}</div></div></div>`;
+  <div><button class="linkrow" data-a="replay"><span>How the app works<br><span class="small mute">See the short tour again.</span></span>${CHEV}</button>${row('install', 'Put it on your home screen', 'It opens like any other app.')}${row('move', 'Save or move my reading', 'A private link that brings it back on any phone.')}</div></div></div>`;
 }
 
 /* ---------- plan and welcome ---------- */
@@ -208,7 +220,7 @@ function shareText() {
   return `✅ ${day}, alhamdulillah\n📖 ${S.pages && C.today() ? `${cap(range(a, b))} (${C.surah(b)})` : 'I read today'}${S.day < S.ram ? `\n\n${pl(S.ram - S.day, 'night')} to Ramadhan 🌙` : ''}`;
 }
 const CHEER = ['Assalamualaikum everyone 🌙 If today was full, one page before sleep still counts.', 'Missed a few days? Just open where you stopped. We\'re glad to have you back.', 'A gentle reminder for today\'s reading 📖 A few pages after each prayer and it\'s done.'];
-const inviteText = () => `Assalamualaikum 🌙\n\nJoin our reading circle. ${S.day < S.ram ? 'We\'re reading half a juz (10 pages) a day to finish the Quran before Ramadhan, insyāAllāh.' : 'We\'re reading the Quran together, a little every day.'} No pressure, no judgement. If you miss a day, just pick up again the next.\n\n${inviteLink()}`;
+const inviteText = c => `Assalamualaikum 🌙\n\nJoin ${c.name ? `the ${c.name} reading circle` : 'our reading circle'}. ${S.day < S.ram ? 'We\'re reading half a juz (10 pages) a day to finish the Quran before Ramadhan, insyāAllāh.' : 'We\'re reading the Quran together, a little every day.'} No pressure, no judgement. If you miss a day, just pick up again the next.\n\n${inviteLink(c)}`;
 const wa = t => `https://wa.me/?text=${encodeURIComponent(t)}`;
 let message = '';
 const send = (m, label) => { message = m; return `${label ? `<label for="msg">${label}<textarea id="msg">${esc(m)}</textarea></label>` : ''}<div class="stack"><a class="btn" id="wa" href="${esc(wa(m))}" target="_blank" rel="noopener">${WA}Open in WhatsApp</a><button class="btn q" data-a="copy">Copy message</button></div>`; };
@@ -218,12 +230,14 @@ const tmpNote = () => { const n = ui.tmp - C.before(); return n ? `${pl(n, 'page
 const steps = l => `<ol class="steps">${l.map(x => `<li>${x}</li>`).join('')}</ol>`;
 const SHEETS = {
   stop() { const lo = C.before(), hi = Math.min(PAGES, lo + 60); return ['Which page did you stop at?', `<p class="mute">You began today at page ${lo + 1}.</p>${stepper('tmp', ui.tmp, `<span id="tn">${tmpNote()}</span>`, lo, hi)}<input type="range" id="rg" min="${lo}" max="${hi}" value="${ui.tmp}" aria-label="Last page read"><button class="btn" data-a="savestop">Save</button>`]; },
-  share: () => [S.code ? 'Tell the circle' : 'Share on WhatsApp', send(shareText(), 'Your message')],
+  share: () => [inCircle() ? 'Tell the circle' : 'Share on WhatsApp', send(shareText(), 'Your message')],
   cheer: () => ['Encourage the circle', `<div class="stack" role="radiogroup" aria-label="Message">${CHEER.map((c, i) => `<button class="opt" role="radio" data-a="pick" data-v="${i}" aria-checked="${ui.tmp === i}">${c}</button>`).join('')}</div>${send(CHEER[ui.tmp] || CHEER[0])}`],
-  invite: () => ['Invite friends', `<p class="mute">Anyone with this link can join, so share it only with people you know.</p>${send(inviteText(), 'Your message')}`],
+  invite() { const c = shown(); return [c.name ? `Invite friends to ${esc(c.name)}` : 'Invite friends', `<p class="mute">Anyone with this link can join, so share it only with people you know.</p>${send(inviteText(c), 'Your message')}`]; },
+  start: () => ['Start a new circle', `<p>A circle of your own, for family, friends or colleagues. Only people you send its link to can join.</p><label for="cn">Name of the circle<input id="cn" type="text" maxlength="24" autocomplete="off" enterkeyhint="done" placeholder="For example, Family" value="${esc(ui.cname)}"></label>${ui.bad ? `<p role="alert">${esc(ui.bad)}</p>` : ''}<button class="btn" data-a="start" ${ui.busy ? 'disabled' : ''}>${ui.busy ? 'Starting the circle…' : 'Start the circle'}</button><p class="small mute">Each circle sees only its own members. Your reading counts in all your circles.</p>`],
+  more: () => ['Join another circle', `<p class="mute">Your other circles stay as they are.</p>${joinBox()}`],
   move() { message = privateLink(); return ['Save or move my reading', `<p>This private link holds your reading up to now. Open it on another phone, or after clearing your browser, to carry on from page ${Math.min(PAGES, C.pos() + 1)}.</p><p class="mute">Keep it to yourself. Anyone who opens it can read and change your progress.</p><div class="stack"><button class="btn" data-a="copy">Copy my private link</button><a class="btn q" href="${esc(wa('My Road to Ramadhan reading, for my own use:\n' + message))}" target="_blank" rel="noopener">Send it to myself on WhatsApp</a></div>`]; },
   plan: () => ['Reading plan', planEd() + '<button class="btn s" data-a="close">Done</button>'],
-  name: () => ['Your name', `<label for="rn">${S.code ? 'Your circle sees this name' : 'Name'}<input id="rn" type="text" autocomplete="given-name" enterkeyhint="done" maxlength="24" value="${esc(S.name)}"></label><button class="btn" data-a="savename">Save</button>`],
+  name: () => ['Your name', `<label for="rn">${inCircle() ? 'Your circles see this name' : 'Name'}<input id="rn" type="text" autocomplete="given-name" enterkeyhint="done" maxlength="24" value="${esc(S.name)}"></label><button class="btn" data-a="savename">Save</button>`],
   off() {
     const o = { ...S.off }, s = C.today() ? 1 : 0; for (let i = 0; i < ui.tmp; i++) o[S.day + s + i] = 1;
     const n = C.need(o), back = S.day + s + ui.tmp, ok = back < C.end();
@@ -244,7 +258,7 @@ const SHEETS = {
       : apple ? steps(['Copy your private link with the button below.', 'In Safari, tap Share, then Add to Home Screen.', 'Open the new icon. If it asks for your name, paste the link there to bring your reading with you.']) + '<button class="btn" data-a="copy">Copy my private link</button>'
       : steps(['Open your browser\'s menu.', 'Choose Install app, or Add to Home screen.'])];
   },
-  leave: () => ['Leave the circle?', '<p>Your name and check-ins are deleted from the circle. Your own reading stays on this phone.</p><div class="stack"><button class="btn" data-a="leave">Leave the circle</button><button class="btn q" data-a="close">Stay</button></div>'],
+  leave() { const c = shown(), cn = esc(c.name || 'the circle'), last = S.circles.length < 2; return [`Leave ${cn}?`, `<p>${last ? `Your name and check-ins are deleted from ${cn}.` : `Your name is taken out of ${cn}. Your other circles still see your reading.`} Your own reading stays on this phone.</p><div class="stack"><button class="btn" data-a="leave" ${ui.busy ? 'disabled' : ''}>Leave ${cn}</button><button class="btn q" data-a="close">Stay</button></div>`]; },
   ask: () => [esc(ui.ask.title), `<p>${esc(ui.ask.text)}</p><div class="stack"><button class="btn" data-a="yes">${esc(ui.ask.yes)}</button><button class="btn q" data-a="close">Keep things as they are</button></div>`]
 };
 function Sheet() {
@@ -258,7 +272,7 @@ const TOUR = {
   circle: { at: ['.circle'], say: () => ['Your seat fills when you read', 'An open seat is someone still to read today. The app never shows who. When a friend has read, you can say barakallah.'] },
   you: { at: ['.rows'], say: () => ['Make the plan fit your days', 'Change your pages, take days off or set reminders here. Further down, you can save your reading in case you change phones.'] }
 };
-const tips = () => S.tour === 'circle' ? ['circle'] : Object.keys(TOUR).filter(k => k !== 'circle' || k === ui.step || (Net.on && S.code && !TROUBLE[Net.status]));
+const tips = () => S.tour === 'circle' ? ['circle'] : Object.keys(TOUR).filter(k => k !== 'circle' || k === ui.step || (Net.on && inCircle() && !TROUBLE[Net.status]));
 function touring() {
   if (!S.started || !S.tour || ui.sheet) return null;
   /* Joining later: wait until the circle is really there. */
@@ -338,17 +352,21 @@ async function copy(t) {
 function useLink() {
   const l = readLink(ui.join); ui.bad = '';
   if (!l || (!l.code && !l.me)) { ui.bad = 'That link is not complete. Copy the whole link from WhatsApp and paste it again.'; return ''; }
-  ui.join = '';
+  ui.join = ''; Net.clearFail();
   if (l.me) { restore(l.me); return 'me'; }
-  S.code = l.code; Net.reset(); return 'join';
+  const known = S.circles.find(c => c.code === l.code); if (known) { S.cur = known.id; return 'open'; }
+  if (!inCircle()) Net.reset();
+  S.code = l.code; return 'join';
 }
+const START_FAIL = { offline: 'The circle could not be reached. Try again when you are online.', started: 'You have started 3 circles, the most one person can start.', many: 'You are in 5 circles, the most one person can be in. Leave one to start another.', limit: 'No more circles can be started here. Ask the organiser.', server: 'The circle could not be started. Try again in a while.' };
 const ACT = {
-  tab(v) { ui.tab = v; ui.bad = ''; hideToast(); if (v === 'circle') syncNow(); },
+  tab(v) { ui.tab = v; ui.bad = ''; hideToast(); if (v === 'circle') { Net.clearFail(); syncNow(); } },
+  pickc(v) { S.cur = v; },
   slot(v, el) { v = +v; setToday(C.today() >= v ? v - +el.dataset.n : v); },
   all() { setToday(C.portion()); },
   stop() { hideToast(); ui.tmp = C.today() ? C.pos() : Math.min(PAGES, C.before() + C.portion()); ui.sheet = 'stop'; },
-  open(v) { ui.sheet = v; ui.tmp = v === 'off' ? 3 : 0; hideToast(); },
-  close() { ui.sheet = null; ui.ask = null; },
+  open(v) { ui.sheet = v; ui.tmp = v === 'off' ? 3 : 0; ui.bad = ''; ui.cname = ''; hideToast(); },
+  close() { if (ui.busy) return false; ui.sheet = null; ui.ask = null; ui.bad = ''; },
   tmp(v) { ui.tmp += +v; }, tmpoff(v) { ui.tmp += +v; }, tmpday(v) { ui.tmp += +v; }, pick(v) { ui.tmp = +v; },
   savestop() { ui.sheet = null; setToday(ui.tmp - C.before()); },
   saveoff() { A.daysOff(ui.tmp); ui.sheet = null; toast(`${pl(ui.tmp, 'day')} off. Your place is kept.`, prev); },
@@ -362,11 +380,22 @@ const ACT = {
   pray(v) { S.pray[v] = S.pray[v] ? 0 : 1; }, pages() { S.pages = !S.pages; }, ram(v) { S.ram = +v; },
   react(v) { Net.react(S, v, !Net.circle(S).mine.includes(v), refresh); return false; },
   sync() { syncNow(); return false; },
-  join() { const alone = !S.code; if (useLink() === 'join') { if (alone) S.tour = 'circle'; syncNow(); } },
+  join() { const alone = !inCircle(), r = useLink(); if (!r) return; ui.sheet = null; if (r === 'join') { if (alone) S.tour = 'circle'; syncNow(); } },
+  start() {
+    const n = readName($('#cn').value); ui.cname = n;
+    if (!n) { ui.bad = 'Give the circle a name.'; return; }
+    ui.bad = ''; ui.busy = true; render();
+    Net.start(S, n).then(r => {
+      ui.busy = false;
+      if (r.id) ui.sheet = 'invite'; else ui.bad = START_FAIL[r.error] || START_FAIL.server;
+      render();
+    });
+    return false;
+  },
   tour(v) {
     const l = tips(), i = l.indexOf(ui.step);
     if (v === 'next' && i < l.length - 1) { ui.step = l[i + 1]; return; }
-    ui.tab = S.tour === 'circle' || (S.code && TROUBLE[Net.status]) ? 'circle' : 'today'; S.tour = ''; ui.step = null;
+    ui.tab = S.tour === 'circle' || Net.failed || TROUBLE[Net.status] ? 'circle' : 'today'; S.tour = ''; ui.step = null;
   },
   replay() { hideToast(); S.tour = 'all'; ui.step = null; },
   savename() { const n = readName($('#rn').value); if (n) S.name = n; ui.sheet = null; },
@@ -378,10 +407,12 @@ const ACT = {
   },
   install() { installer?.prompt(); installer = null; ui.sheet = null; },
   leave() {
-    Net.leave(S).catch(() => false).then(ok => {
-      ui.sheet = null;
-      if (ok) { S.code = ''; S.id = rand(16); S.key = rand(32); }
-      toast(ok ? 'You left the circle' : 'The circle could not be reached. Try again when you are online.'); render();
+    const c = shown(), name = c.name || 'the circle'; ui.busy = true; render();
+    Net.leave(S, c.id).catch(() => false).then(r => {
+      ui.busy = false; ui.sheet = null;
+      if (r === 'all') { S.code = ''; S.circles = []; S.cur = ''; S.id = rand(16); S.key = rand(32); }
+      if (r === 'one') S.cur = '';
+      toast(r ? `You left ${name}` : 'The circle could not be reached. Try again when you are online.'); render();
     });
     return false;
   },
@@ -411,12 +442,13 @@ document.addEventListener('input', e => {
   if (t.id === 'msg') $('#wa').href = wa(t.value);
   if (t.id === 'nm') { S.name = t.value; save(); }
   if (t.id === 'jl') ui.join = t.value;
+  if (t.id === 'cn') ui.cname = t.value;
   if (t.dataset.time && /^\d\d:\d\d/.test(t.value)) { S.times[t.dataset.time] = t.value.slice(0, 5); save(); }
 });
 document.addEventListener('change', e => { if (e.target.id === 'fp') { S.from = clamp(Math.round(+e.target.value) || 1, 1, PAGES) - 1; render(); } });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && (ui.sheet || $('.tip'))) { ui.sheet ? ACT.close() : ACT.tour('end'); render(); }
-  if (e.key === 'Enter' && ['nm', 'jl', 'rn'].includes(e.target.id)) { e.preventDefault(); $('[data-a=savename],[data-a=join],.foot .btn')?.click(); }
+  if (e.key === 'Escape' && !ui.busy && (ui.sheet || $('.tip'))) { ui.sheet ? ACT.close() : ACT.tour('end'); render(); }
+  if (e.key === 'Enter' && ['nm', 'jl', 'rn', 'cn'].includes(e.target.id)) { e.preventDefault(); $('[data-a=savename],[data-a=join],[data-a=start],.foot .btn')?.click(); }
 });
 addEventListener('resize', place); document.fonts?.ready.then(place);
 addEventListener('hashchange', () => { fromHash(); render(); syncNow(); });
