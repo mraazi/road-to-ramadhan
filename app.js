@@ -13,14 +13,14 @@ const localDay = () => { const t = location.hostname === 'localhost' && new URLS
 
 /* ---------- saved state ---------- */
 let S, storing = true, saved = '', stored = '';      // saved: what S was at the last save; stored: the text on the phone
-const ui = { tab: 'today', ob: 0, sheet: null, tmp: 0, pick: 0, ask: null, join: '', bad: '', glow: null };
+const ui = { tab: 'today', ob: 0, sheet: null, tmp: 0, pick: 0, ask: null, join: '', bad: '', glow: null, step: null };
 /* Anything read from storage or a link is rebuilt field by field, so a damaged copy can't break the app. */
 function clean(x) {
   if (!x || x.v !== 1 || typeof x !== 'object') return null;
   const f = C.fresh(localDay()), int = (v, d, a, b) => Number.isFinite(+v) && v !== null ? clamp(Math.round(+v), a, b) : d;
   const days = (o, max) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([k, v]) => /^\d{1,4}$/.test(k) && +v > 0).map(([k, v]) => [k, Math.min(max, Math.round(+v))]));
   return { ...f, id: /^[a-z0-9]{16}$/.test(x.id) ? x.id : '', key: /^[a-z0-9]{32}$/.test(x.key) ? x.key : '', code: /^[A-Za-z0-9_-]{1,64}$/.test(x.code) ? x.code : '',
-    name: readName(x.name || ''), started: !!x.started, joined: int(x.joined, f.day, 0, 5000), rs: int(x.rs, f.day, 0, 5000), from: int(x.from, 0, 0, PAGES - 1),
+    name: readName(x.name || ''), started: !!x.started, tour: ['all', 'circle'].includes(x.tour) ? x.tour : '', joined: int(x.joined, f.day, 0, 5000), rs: int(x.rs, f.day, 0, 5000), from: int(x.from, 0, 0, PAGES - 1),
     log: days(x.log, PAGES), off: days(x.off, 1), base: int(x.base, 10, 1, 40), fri: x.fri ? 2 : 0, pray: f.pray.map((v, i) => Array.isArray(x.pray) ? (x.pray[i] ? 1 : 0) : v),
     times: f.times.map((v, i) => /^\d\d:\d\d$/.test(x.times?.[i]) ? x.times[i] : v), pages: x.pages !== false, ram: int(x.ram, 59, 58, 61), settledOn: x.settledOn ?? null,
     keep: x.keep && x.keep.n > 0 ? { day: +x.keep.day, n: int(x.keep.n, 10, 1, PAGES) } : null, was: x.was ? { base: int(x.was.base, 10, 1, 40), fri: x.was.fri ? 2 : 0 } : null, ready: !!x.ready, done: int(x.done, 0, 0, 999) };
@@ -45,14 +45,14 @@ function fromHash() {
   history.replaceState(null, '', location.pathname + location.search);
   if (l.code) {
     if (!S.started) { S.code = l.code; ui.ob = 0; }
-    else if (!S.code) { S.code = l.code; ui.tab = 'circle'; toast('You joined the circle'); }
+    else if (!S.code) { S.code = l.code; S.tour = S.tour || 'circle'; ui.tab = 'circle'; toast('You joined the circle'); }
     else if (S.code !== l.code) ask('Join this circle instead?', 'You are already in a circle. Joining this one sends your check-ins there from now on.', 'Join this circle', () => { S.code = l.code; Net.reset(); ui.tab = 'circle'; });
   } else if (!l.me) toast('That reading link is incomplete. Copy it again and reopen it.');
   else if (!S.started) restore(l.me);
   else if (l.me.id !== S.id || JSON.stringify(l.me.log) !== JSON.stringify(S.log)) ask('Use the reading from this link?', `It is on page ${pageIn(l.me)}. It replaces what is on this phone, which is on page ${pageIn(S)}.`, 'Use the link', () => restore(l.me));
 }
 const pageIn = x => { const d = x.day; C.bind(x); x.day = S.day; const p = Math.min(PAGES, C.pos() + 1); x.day = d; C.bind(S); return p; };
-function restore(x) { adoptState({ ...x, started: true }); Net.adopt(); ui.tab = 'today'; ui.glow = null; toast('Your reading is back'); }
+function restore(x) { adoptState({ ...x, started: true, tour: '' }); Net.adopt(); ui.tab = 'today'; ui.glow = null; toast('Your reading is back'); }
 const ask = (title, text, yes, act) => { ui.ask = { title, text, yes, act }; ui.sheet = 'ask'; };
 
 /* ---------- today ---------- */
@@ -165,12 +165,12 @@ function You() {
   const row = (v, t, sub, dis) => `<button class="linkrow" data-a="open" data-v="${v}" ${dis ? 'disabled' : ''}><span>${t}<br><span class="small mute">${sub}</span></span>${CHEV}</button>`, shared = Net.on && S.code;
   return `<div class="scr"><div class="in top"><h1>${esc(S.name || 'You')}</h1>
   ${storing ? '' : '<div class="note"><h3>This browser is not saving</h3><p style="margin-top:6px">Private browsing may be on. Open the app in a normal window to keep your reading.</p></div>'}
-  <div>${row('plan', 'Reading plan', C.planText())}${row('off', 'Take days off', 'For travel, illness or any reason. Nobody is told.', C.pos() >= PAGES || C.waiting())}${row('remind', 'Reminders', 'Add them to your phone calendar.')}${row('name', 'Your name', S.name ? esc(S.name) : 'Not set')}</div>
+  <div class="rows">${row('plan', 'Reading plan', C.planText())}${row('off', 'Take days off', 'For travel, illness or any reason. Nobody is told.', C.pos() >= PAGES || C.waiting())}${row('remind', 'Reminders', 'Add them to your phone calendar.')}${row('name', 'Your name', S.name ? esc(S.name) : 'Not set')}</div>
   <section class="stack"><h3>I read after</h3>${chips()}<p class="small mute">${splitText()}</p></section>
   ${shared ? `<section><h3>What your circle sees</h3>${sw('pages', S.pages, ...SHARE)}<p class="small mute">Your check-ins are kept in a Google Sheet that the organiser can open. Days off, your plan and your reminders stay on this phone.</p></section>` : ''}
   <section class="stack"><h3>Ramadhan begins</h3>${shared ? `<p>${fmt(S.ram)}</p><p class="small mute">The organiser updates this for everyone after the moon sighting.</p>` : `<div class="chips" role="radiogroup" aria-label="Ramadhan begins">${[59, 60].map(r => `<button class="chip" role="radio" data-a="ram" data-v="${r}" aria-checked="${S.ram === r}">${fmt(r)}</button>`).join('')}</div><p class="small mute">Expected 8 February 2027. Change it once the moon sighting is announced and your plan adjusts.</p>`}</section>
   <section class="stack"><h3>Your mushaf</h3><p class="small mute">604 pages, Madani layout. Page numbers match the printed copy in your hands.</p></section>
-  <div>${row('install', 'Put it on your home screen', 'It opens like any other app.')}${row('move', 'Save or move my reading', 'A private link that brings it back on any phone.')}${shared ? row('leave', 'Leave the circle', 'Removes your name and check-ins from it.') : ''}</div></div></div>`;
+  <div><button class="linkrow" data-a="replay"><span>How the app works<br><span class="small mute">See the short tour again.</span></span>${CHEV}</button>${row('install', 'Put it on your home screen', 'It opens like any other app.')}${row('move', 'Save or move my reading', 'A private link that brings it back on any phone.')}${shared ? row('leave', 'Leave the circle', 'Removes your name and check-ins from it.') : ''}</div></div></div>`;
 }
 
 /* ---------- plan and welcome ---------- */
@@ -251,6 +251,41 @@ function Sheet() {
   const [t, b] = SHEETS[ui.sheet]();
   return `<div class="shade" data-a="close"></div><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="st"><div class="sh"><h2 id="st" tabindex="-1">${t}</h2><button class="x" data-a="close" aria-label="Close">${ic('<path d="M6 6l12 12M18 6L6 18"/>')}</button></div>${b}</div>`;
 }
+/* ---------- first-time tour: one tip per tab, shown on the real screens ---------- */
+const TOUR = {
+  today: { top: 1, at: ['.slots,.in > .stack'], say: () => [C.split(C.portion())[0]?.p < 0 ? 'Tap the book when you\'ve read your pages' : 'Tap a prayer when you\'ve read its pages', 'Or log the whole day with the big button. If you stopped somewhere else, save that page instead. Even one page counts.'] },
+  journey: { top: 1, at: ['.week:has(.now)', '.week'], say: () => ['Each day you read lights a moon', 'If you miss a day, you carry on from the same page. If you read but forgot to log it, tap that day\'s moon.'] },
+  circle: { at: ['.circle'], say: () => ['Your seat fills when you read', 'An open seat is someone still to read today. The app never shows who. When a friend has read, you can say barakallah.'] },
+  you: { at: ['.rows'], say: () => ['Make the plan fit your days', 'Change your pages, take days off or set reminders here. Further down, you can save your reading in case you change phones.'] }
+};
+const tips = () => S.tour === 'circle' ? ['circle'] : Object.keys(TOUR).filter(k => k !== 'circle' || k === ui.step || (Net.on && S.code && !TROUBLE[Net.status]));
+function touring() {
+  if (!S.started || !S.tour || ui.sheet) return null;
+  /* Joining later: wait until the circle is really there. */
+  if (S.tour === 'circle' && (ui.tab !== 'circle' || TROUBLE[Net.status] || !Net.circle(S))) return null;
+  const l = tips(); if (!l.includes(ui.step)) ui.step = l[0];
+  return ui.step;
+}
+function Tip(k) {
+  const l = tips(), i = l.indexOf(k), last = i === l.length - 1, [t, b] = TOUR[k].say();
+  return `<div class="tour"><svg aria-hidden="true"><path class="dim"/><path class="rim"/></svg><div class="tip" role="dialog" aria-modal="true" aria-labelledby="tt" aria-describedby="tb"><h2 id="tt" tabindex="-1">${t}</h2><p id="tb">${b}</p><div class="row">${l.length > 1 ? `<span class="small mute">${i + 1} of ${l.length}</span>` : ''}${last ? '' : '<button class="skip" data-a="tour" data-v="end">Skip</button>'}<button class="btn" data-a="tour" data-v="next">${!last ? 'Next' : l.length > 1 ? 'Start reading' : 'Got it'}</button></div></div></div>`;
+}
+/* Scrolls the part being explained clear of the tip, then cuts holes for it and for its tab. */
+function place() {
+  const tip = $('.tip'), k = ui.step; if (!tip || !k) return;
+  const app = $('#app').getBoundingClientRect(), scr = root.querySelector('.scr'), nav = $('.nav').getBoundingClientRect(), gap = 14, W = app.width, H = app.height;
+  const sel = TOUR[k].at.find(s => scr.querySelector(s)), box = () => {
+    const r = sel ? [...scr.querySelectorAll(sel)].slice(0, k === 'today' ? 99 : 1).map(e => e.getBoundingClientRect()) : []; if (!r.length) return null;
+    return { x: Math.min(...r.map(q => q.left)) - app.left, y: Math.min(...r.map(q => q.top)) - app.top, r: Math.max(...r.map(q => q.right)) - app.left, b: Math.max(...r.map(q => q.bottom)) - app.top };
+  };
+  const top = TOUR[k].top && sel, foot = nav.top - app.top; tip.style.top = top ? 'calc(14px + env(safe-area-inset-top,0px))' : 'auto'; tip.style.bottom = top ? 'auto' : `${H - foot + gap}px`;
+  const t = tip.getBoundingClientRect(), a = top ? t.bottom - app.top + gap : gap, z = top ? foot - gap : t.top - app.top - gap;
+  let o = box(); if (o) { if (o.b > z) scr.scrollTop += Math.min(o.b - z, Math.max(0, o.y - a)); else if (o.y < a) scr.scrollTop -= a - o.y; o = box(); }
+  const hole = (x, y, r, b, c) => `M${x + c} ${y}H${r - c}A${c} ${c} 0 0 1 ${r} ${y + c}V${b - c}A${c} ${c} 0 0 1 ${r - c} ${b}H${x + c}A${c} ${c} 0 0 1 ${x} ${b - c}V${y + c}A${c} ${c} 0 0 1 ${x + c} ${y}Z`;
+  const tab = $('.nav [aria-current]').getBoundingClientRect(); let d = hole(tab.left - app.left, tab.top - app.top, tab.right - app.left, tab.bottom - app.top, 14);
+  if (o) { const y = Math.max(o.y - 8, top ? a - 6 : 4), b = Math.min(o.b + 8, z + 8); if (b - y > 50) d += hole(Math.max(4, o.x - 8), y, Math.min(W - 4, o.r + 8), b, 20); }
+  const [dim, rim] = document.querySelectorAll('.tour path'); dim.setAttribute('d', `M0 0H${W}V${H}H0Z${d}`); rim.setAttribute('d', d);
+}
 /* Times without a zone, so alerts follow the phone's own clock. */
 function calendar() {
   const day = i => C.iso(i).replace(/-/g, ''), last = (S.day < S.ram ? S.ram : Math.max(S.ram, S.day) + 30) - 1, now = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
@@ -267,19 +302,21 @@ const NAV = [['today', 'Today', '<circle class="f" cx="12" cy="12" r="4.5"/><pat
 const nav = () => `<nav class="nav" aria-label="Main">${NAV.map(([k, l, d]) => `<button data-a="tab" data-v="${k}" ${ui.tab === k ? 'aria-current="page"' : ''}>${ic(d)}${l}</button>`).join('')}</nav>`;
 const VIEWS = { today: Today, journey: Journey, circle: Circle, you: You };
 const sel = el => `[data-a="${el.dataset.a}"]${el.dataset.v != null ? `[data-v="${CSS.escape(el.dataset.v)}"]` : ''}`;
-let opener = null, lastSheet = null, lastView = '', toastT, undoS = null, installer = null, prev;
+let opener = null, lastTip = null, lastSheet = null, lastView = '', toastT, undoS = null, installer = null, prev;
 function render() {
   save();
+  const tip = touring(); if (tip) { ui.tab = tip; hideToast(); }
   const view = S.started ? ui.tab : 'ob' + ui.ob, old = root.querySelector('.scr'), y = old && view === lastView ? old.scrollTop : 0, sy = $('.sheet')?.scrollTop || 0;
   const ae = document.activeElement, key = !ae || !root.contains(ae) ? null : ae.id ? '#' + ae.id : ae.dataset.a ? sel(ae) : null, isNew = ui.sheet && ui.sheet !== lastSheet;
-  root.innerHTML = `<div class="view ${S.started ? '' : 'ob'}" ${ui.sheet ? 'inert' : ''}>${S.started ? VIEWS[ui.tab]() + nav() : Welcome()}</div>${ui.sheet ? `<div class="${isNew ? 'fresh' : ''}">${Sheet()}</div>` : ''}`;
+  root.innerHTML = `<div class="view ${S.started ? '' : 'ob'}" ${ui.sheet || tip ? 'inert' : ''}>${S.started ? VIEWS[ui.tab]() + nav() : Welcome()}</div>${ui.sheet ? `<div class="${isNew ? 'fresh' : ''}">${Sheet()}</div>` : tip ? `<div class="${tip !== lastTip ? 'fresh' : ''}">${Tip(tip)}</div>` : ''}`;
   const scr = root.querySelector('.scr'); scr.scrollTop = y;
   if (view === 'journey' && view !== lastView && S.day >= 30) { const m = C.months().find(q => S.day < q.a + q.n), el = m && scr.querySelector(`[data-m="${m.a}"]`); if (el) scr.scrollTop = el.offsetTop - 24; }
   if ($('.sheet') && !isNew) $('.sheet').scrollTop = sy;
+  if (tip) place();
   const lit = $('#lit'); if (lit && S.started) requestAnimationFrame(() => requestAnimationFrame(() => { lit.style.opacity = ui.glow; }));
-  const go = isNew ? $('#st') : !ui.sheet && lastSheet && opener ? root.querySelector(opener) : key ? root.querySelector(key) : null;
+  const go = isNew ? $('#st') : tip && tip !== lastTip ? $('#tt') : lastTip && !tip ? $('.nav [aria-current]') : !ui.sheet && lastSheet && opener ? root.querySelector(opener) : key ? root.querySelector(key) : null;
   if (go) go.focus({ preventScroll: true });
-  lastSheet = ui.sheet; lastView = view;
+  lastSheet = ui.sheet; lastView = view; lastTip = tip;
 }
 /* News from the circle must never interrupt someone typing or an open sheet. */
 const typing = () => /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '');
@@ -325,7 +362,13 @@ const ACT = {
   pray(v) { S.pray[v] = S.pray[v] ? 0 : 1; }, pages() { S.pages = !S.pages; }, ram(v) { S.ram = +v; },
   react(v) { Net.react(S, v, !Net.circle(S).mine.includes(v), refresh); return false; },
   sync() { syncNow(); return false; },
-  join() { if (useLink() === 'join') syncNow(); },
+  join() { const alone = !S.code; if (useLink() === 'join') { if (alone) S.tour = 'circle'; syncNow(); } },
+  tour(v) {
+    const l = tips(), i = l.indexOf(ui.step);
+    if (v === 'next' && i < l.length - 1) { ui.step = l[i + 1]; return; }
+    ui.tab = S.tour === 'circle' || (S.code && TROUBLE[Net.status]) ? 'circle' : 'today'; S.tour = ''; ui.step = null;
+  },
+  replay() { hideToast(); S.tour = 'all'; ui.step = null; },
   savename() { const n = readName($('#rn').value); if (n) S.name = n; ui.sheet = null; },
   copy() { copy($('#msg')?.value || message); return false; },
   ics() {
@@ -351,7 +394,7 @@ const ACT = {
       if (!S.code && ui.join.trim()) { const r = useLink(); if (r !== 'join') return; }
       if (!S.name) { ui.bad = S.code ? 'Enter a name so your circle knows you.' : 'Enter your name to begin.'; return; }
     }
-    if (v > 2) { S.started = true; S.joined = S.rs = S.day; ui.tab = 'today'; ui.glow = null; navigator.storage?.persist?.(); } else ui.ob = v;
+    if (v > 2) { S.started = true; S.tour = 'all'; S.joined = S.rs = S.day; ui.tab = 'today'; ui.glow = null; navigator.storage?.persist?.(); } else ui.ob = v;
   }
 };
 document.addEventListener('click', e => {
@@ -372,9 +415,10 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => { if (e.target.id === 'fp') { S.from = clamp(Math.round(+e.target.value) || 1, 1, PAGES) - 1; render(); } });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && ui.sheet) { ACT.close(); render(); }
+  if (e.key === 'Escape' && (ui.sheet || $('.tip'))) { ui.sheet ? ACT.close() : ACT.tour('end'); render(); }
   if (e.key === 'Enter' && ['nm', 'jl', 'rn'].includes(e.target.id)) { e.preventDefault(); $('[data-a=savename],[data-a=join],.foot .btn')?.click(); }
 });
+addEventListener('resize', place); document.fonts?.ready.then(place);
 addEventListener('hashchange', () => { fromHash(); render(); syncNow(); });
 addEventListener('storage', e => { if ((e.key === KEY && e.newValue) || e.key === null) { follow(); refresh(); } });   // another tab changed the reading
 /* Take over what another tab saved, without saving it again: two tabs must never echo each other. */

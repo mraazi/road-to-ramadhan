@@ -21,7 +21,7 @@ export const isFri = i => weekday(i) === 5;
 
 let S;                                                        // the reader's saved state
 export const bind = s => { S = s; };
-export const fresh = day => ({ v: 1, id: '', key: '', code: '', name: '', started: false, day, joined: day, rs: day, from: 0,
+export const fresh = day => ({ v: 1, id: '', key: '', code: '', name: '', started: false, tour: '', day, joined: day, rs: day, from: 0,
   log: {}, off: {}, base: 10, fri: 0, pray: [1, 1, 1, 1, 1], times: ['06:20', '13:40', '17:00', '19:45', '21:00'],
   pages: true, ram: 59, settledOn: null, keep: null, was: null, ready: false, done: 0 });
 

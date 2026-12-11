@@ -1,5 +1,5 @@
 /* Offline copy of the app. Tries the network first, so updates arrive the next time it opens online. */
-const NAME = 'r2r-2';
+const NAME = 'r2r-3';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'core.js', 'net.js', 'draw.js', 'config.js', 'manifest.webmanifest', 'icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(NAME).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('r2r-') && x !== NAME).map(x => caches.delete(x)))).then(() => self.clients.claim())));
