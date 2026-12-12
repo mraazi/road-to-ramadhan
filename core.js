@@ -35,6 +35,11 @@ export const waiting = () => S.day < S.rs;                    // next khatmah ha
 export const before = () => { let t = S.from; for (const i in S.log) if (+i >= S.rs && +i < S.day) t += S.log[i]; return Math.min(t, PAGES); };
 export const today = () => waiting() ? 0 : S.log[S.day] || 0;
 export const pos = () => Math.min(PAGES, before() + today());
+/* The page reached at the end of day i, or null for a day before this khatmah began. */
+export const reachedOn = i => { if (i < S.rs) return null; let t = S.from; for (const k in S.log) if (+k >= S.rs && +k <= i) t += S.log[k]; return Math.min(t, PAGES); };
+/* Weeks start on Monday. */
+export const monday = (i = S.day) => i - (weekday(i) + 6) % 7;
+export const weekRead = () => { let t = 0; for (let i = monday(); i <= S.day; i++) t += S.log[i] || 0; return t; };
 const goal = (i, base = S.base, fri = S.fri) => S.off[i] ? 0 : base + (isFri(i) ? fri : 0);
 const kept = () => S.keep && S.keep.day === S.day ? S.keep.n : null;
 export const portion = () => waiting() ? 0 : Math.min(kept() ?? goal(S.day), PAGES - before());

@@ -13,8 +13,8 @@ export const clearFail = () => { failed = ''; };
 export const reset = () => { N = EMPTY(); status = 'idle'; save(); };
 export const adopt = () => { N.sent = {}; save(); };
 
-/* What the circle should hold for one day. With sharing off it is only "read". */
-const wanted = (S, i) => !S.log[i] ? '' : !S.pages ? '1||' : `1|${S.log[i]}|${i === S.day && i >= S.rs ? C.pos() : ''}`;
+/* What the circle should hold for one day: read, pages, and the page reached by the end of it. With sharing off it is only "read". */
+const wanted = (S, i) => !S.log[i] ? '' : !S.pages ? '1||' : `1|${S.log[i]}|${C.reachedOn(i) ?? ''}`;
 const changes = S => [...new Set([...Object.keys(S.log), ...Object.keys(N.sent)])].map(Number)
   .filter(i => i >= 0 && i <= S.day && (N.sent[i] || '') !== wanted(S, i)).sort((a, b) => b - a).slice(0, 100);
 const num = v => v === '' || v === undefined ? null : +v;
@@ -104,8 +104,10 @@ export async function leave(S, id) {
 /* The circle on screen. Yesterday's readers are never shown as today's. */
 export function circle(S) {
   const c = N.circle, list = c && c.circles; if (!list || !list.length) return null;
-  const one = list.find(x => x.id === S.cur) || list[0], now = c.date === C.iso(S.day);
-  return { id: one.id, name: one.name, code: one.code, members: one.members, total: one.total, here: now ? one.here.filter(h => h.id !== S.id) : [], duas: now ? c.duas : [], mine: now ? c.mine : [], posts: one.posts || [] };
+  const one = list.find(x => x.id === S.cur) || list[0], now = c.date === C.iso(S.day), week = c.date && C.monday(C.indexOf(c.date)) === C.monday(S.day);
+  /* Everyone in the circle. Older scripts send only today's readers. Yesterday's news is not today's. */
+  const people = one.people ? one.people.map(p => ({ ...p, read: now && p.read, today: now ? p.today : p.today == null ? null : 0, week: week || p.week == null ? p.week : 0 })) : null;
+  return { id: one.id, name: one.name, code: one.code, members: one.members, total: one.total, here: now ? one.here.filter(h => h.id !== S.id) : [], people, duas: now ? c.duas : [], mine: now ? c.mine : [], posts: one.posts || [] };
 }
 /* The newest message from someone else, in any of your circles, if it is under a day and a half old. */
 export function latest(S) {
